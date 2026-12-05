@@ -39,7 +39,7 @@
   },
   "plugin": {
     "name": "xtapp-studio-mcp",
-    "version": "0.1.21",
+    "version": "0.1.22",
     "path": ".",
     "displayName": "XTApp Studio",
     "selector": "xtapp-studio-mcp@xtapp-studio-mcp-intl-github",
@@ -47,7 +47,7 @@
   },
   "source": {
     "runtime": "signed-in-xtapp-studio",
-    "defaultPreviewHost": "https://inkapp.xteink.com",
+    "defaultPreviewHost": "https://xtapp-ai.xteink.com",
     "previewUrlSource": "get_xtapp_preview_status"
   }
 }
