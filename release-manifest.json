@@ -39,7 +39,7 @@
   },
   "plugin": {
     "name": "xtapp-studio-mcp",
-    "version": "0.1.27",
+    "version": "0.1.28",
     "path": ".",
     "displayName": "XTApp Studio",
     "selector": "xtapp-studio-mcp@xtapp-studio-mcp-intl-github",

@@ -103,7 +103,7 @@ projects.
 ### 2. Write a minimum app
 
 Write it against Lua API 2.x with `manifest.api` at the version Studio
-recommends (currently 2.41, the newest the shipped device firmware
+recommends (currently 2.42, the newest the shipped device firmware
 supports). Raise it only when the app uses an API that needs a newer
 version, and tell the user the shipped firmware may not support it yet.
 Search the public contract before editing; the search

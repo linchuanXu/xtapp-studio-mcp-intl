@@ -37485,7 +37485,7 @@ var StdioServerTransport = class {
 };
 
 // mcp/previewReady.mjs
-var PLUGIN_VERSION = "0.1.27";
+var PLUGIN_VERSION = "0.1.28";
 var PREVIEW_RUN_WAIT_MS = 3e4;
 var PREVIEW_QUICK_WAIT_MS = 1e4;
 function pluginClientName(clientInfo) {
@@ -38545,7 +38545,7 @@ function resolveStudioOrigin({
 // mcp/storeTemplate.mjs
 import { readdir as readdir2, readFile as readFile4, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
 import { join as join4, sep as sep2 } from "node:path";
-var RECOMMENDED_API = "2.41";
+var RECOMMENDED_API = "2.42";
 var API_VERSION_NOTE = `Set manifest.api to the version Studio recommends, currently ${RECOMMENDED_API} (the newest the shipped device firmware supports). Raise it only when the app uses an API that needs a newer version, and then tell the user the shipped firmware may not support it yet: the app may not install, and store review refuses it until the firmware update ships.`;
 var TEXT_FILE2 = /\.(lua|json|md|txt|tsv)$/i;
 var BINARY_FILE = /\.(xic|png|jpe?g|webp)$/i;

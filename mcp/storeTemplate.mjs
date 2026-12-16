@@ -4,7 +4,7 @@ import { join, sep } from 'node:path'
 // Studio 推荐的 manifest.api：开放机型里线上正式固件支持到的最高版本（Proxy XTAPP_FIRMWARE_API_MAX）。
 // 契约和知识库可能更新；用更新的接口时才往上提，并提醒线上固件可能还不支持（装不上、送审被拦）。
 // 固件正式发版、Studio 的 XTAPP_FALLBACK_RECOMMENDED_API 上调时一起改。
-export const RECOMMENDED_API = '2.41'
+export const RECOMMENDED_API = '2.42'
 export const API_VERSION_NOTE = `Set manifest.api to the version Studio recommends, currently ${RECOMMENDED_API} (the newest the shipped device firmware supports). Raise it only when the app uses an API that needs a newer version, and then tell the user the shipped firmware may not support it yet: the app may not install, and store review refuses it until the firmware update ships.`
 
 const TEXT_FILE = /\.(lua|json|md|txt|tsv)$/i
