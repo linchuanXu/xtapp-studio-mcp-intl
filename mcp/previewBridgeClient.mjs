@@ -29,7 +29,8 @@ export function classifyPreviewBridgeError(error, origin = '') {
 
 // What the agent should do about each drop reason; reasons the bridge adds later still print as codes.
 const DROP_HINTS = {
-  source_budget: (item) => `source_budget: the preview keeps at most ${Math.round((Number(item.limitBytes) || 64 * 1024 * 1024) / (1024 * 1024))} MB of source and images, so the last files synced did not fit. Shrink images to their on-screen size, save them as 1-bit PNG, or delete unused ones, then sync again. Retrying unchanged will drop them again.`,
+  source_budget: (item) => `source_budget: images in this project add up to more than ${Math.round((Number(item.limitBytes) || 128 * 1024 * 1024) / (1024 * 1024))} MB, so the last files synced did not fit. Shrink images to their on-screen size, save them as 1-bit PNG, or delete unused ones, then sync again. Retrying unchanged will drop them again.`,
+  source_pending: () => 'source_pending: Studio was still storing earlier images and the preview page may have been closed. Keep the preview page open and sync again; these were not counted as sent.',
   too_large: () => 'too_large: one file is over the limit (images 2 MB, source 256 KB); shrink it.',
   too_many: () => 'too_many: too many files in one sync or one preview; delete unused ones.',
 }

@@ -16,14 +16,17 @@ export function withProjectPushLock(projectDir, fn) {
   return run
 }
 
-export function snapshotPushState(snapshot = {}, serverRevision = '') {
+// 没进去的图（被退回、还在等 Studio 处理）不算发过，下次同步再发。
+export function snapshotPushState(snapshot = {}, serverRevision = '', { dropped = [] } = {}) {
+  const notSent = new Set(droppedAssetKeys(dropped))
   return {
-    revision: snapshot.revision,
+    // 有图没进去时不记 revision，下次同步不会当成「没变」直接跳过。
+    revision: notSent.size ? '' : snapshot.revision,
     serverRevision,
     files: snapshot.files && typeof snapshot.files === 'object' ? { ...snapshot.files } : {},
     assetHashes: Object.fromEntries(
       (Array.isArray(snapshot.assets) ? snapshot.assets : [])
-        .filter((item) => item?.key)
+        .filter((item) => item?.key && !notSent.has(item.key))
         .map((item) => [item.key, item.sha256]),
     ),
     cloudProjectId: String(snapshot.cloudProjectId || ''),
@@ -123,6 +126,15 @@ export function diffSnapshots(previous = {}, next = {}) {
   }
 }
 
+const ASSET_KEY_IN_PATH = /(?:^|\/)([A-Za-z0-9_-]{1,23})\.(?:xic|png|jpe?g|webp)$/i
+
+export function droppedAssetKeys(dropped = [], reasons = null) {
+  return (Array.isArray(dropped) ? dropped : [])
+    .filter((item) => !reasons || reasons.has(item?.reason))
+    .map((item) => item?.key || String(item?.path || '').match(ASSET_KEY_IN_PATH)?.[1])
+    .filter(Boolean)
+}
+
 function catalogOf(snapshot = {}) {
   const files = snapshot.files && typeof snapshot.files === 'object' ? snapshot.files : {}
   const assets = Array.isArray(snapshot.assets) ? snapshot.assets : []
@@ -182,9 +194,18 @@ export function sourcePushBodies(snapshot = {}, { overwriteProjectId = '' } = {}
   return bodies
 }
 
-function finishPush(snapshot, result) {
+// 分批推送时每批都可能退回几张，最后的结果要带上全部，不只最后一批。
+function collectDrops(sink, result) {
+  for (const item of result?.dropped || []) {
+    if (!sink.some((seen) => seen.path === item.path && seen.reason === item.reason)) sink.push(item)
+  }
+  return result
+}
+
+function finishPush(snapshot, result, drops = null) {
   return {
     ...result,
+    ...(drops ? { dropped: drops } : {}),
     projectDir: snapshot.projectDir,
     warnings: [...new Set([...(snapshot.warnings || []), ...(result?.warnings || [])])],
     fileCount: snapshot.fileCount,
@@ -196,11 +217,14 @@ function finishPush(snapshot, result) {
 async function pushReplace(snapshot, request, { overwriteProjectId = '' } = {}) {
   const bodies = sourcePushBodies(snapshot, { overwriteProjectId })
   const first = bodies[0]
-  let result = await request('/preview/source', first)
-  if (!result?.revision) return finishPush(snapshot, result)
+  const drops = []
+  let result = collectDrops(drops, await request('/preview/source', first))
+  if (!result?.revision) return finishPush(snapshot, result, drops)
   for (const body of bodies.slice(1)) {
-    result = await request('/preview/source/patch', {
-      baseRevision: result.revision,
+    const previousRevision = result.revision
+    result = collectDrops(drops, await request('/preview/source/patch', {
+      needsAware: true,
+      baseRevision: previousRevision,
       files: body.files,
       assets: body.assets,
       fileKeys: body.fileKeys,
@@ -208,10 +232,10 @@ async function pushReplace(snapshot, request, { overwriteProjectId = '' } = {}) 
       warnings: body.warnings,
       // 分批的后续补丁也带上覆盖目标，否则代理会在整份推完前把它清掉。
       ...(overwriteProjectId ? { overwriteProjectId } : {}),
-    })
+    }))
     if (!result?.revision) break
   }
-  return finishPush(snapshot, result)
+  return finishPush(snapshot, result, drops)
 }
 
 async function pushPatch(snapshot, previous, request) {
@@ -232,7 +256,9 @@ async function pushPatch(snapshot, previous, request) {
   const firstAssets = diff.assets.length ? assetBatches[0] || [] : []
   const restAssets = diff.assets.length ? assetBatches.slice(1) : []
   let revision = previous.serverRevision
-  let result = await request('/preview/source/patch', {
+  const drops = []
+  let result = collectDrops(drops, await request('/preview/source/patch', {
+    needsAware: true,
     baseRevision: revision,
     files: firstFiles,
     assets: firstAssets,
@@ -243,51 +269,98 @@ async function pushPatch(snapshot, previous, request) {
     warnings: snapshot.warnings || [],
     ...(snapshot.cloudProjectId ? { cloudProjectId: snapshot.cloudProjectId } : {}),
     ...(configurationChanged ? configurationBody(snapshot.configuration) : {}),
-  })
-  if (!result?.revision) return finishPush(snapshot, result)
+  }))
+  if (!result?.revision) return finishPush(snapshot, result, drops)
   revision = result.revision
   for (const batch of restFiles) {
-    result = await request('/preview/source/patch', {
+    result = collectDrops(drops, await request('/preview/source/patch', {
+      needsAware: true,
       baseRevision: revision,
       files: batch,
       assets: [],
       fileKeys: diff.fileKeys,
       assetKeys: diff.assetKeys,
       warnings: snapshot.warnings || [],
-    })
-    if (!result?.revision) return finishPush(snapshot, result)
+    }))
+    if (!result?.revision) return finishPush(snapshot, result, drops)
     revision = result.revision
   }
   for (const batch of restAssets) {
-    result = await request('/preview/source/patch', {
+    result = collectDrops(drops, await request('/preview/source/patch', {
+      needsAware: true,
       baseRevision: revision,
       files: {},
       assets: batch,
       fileKeys: diff.fileKeys,
       assetKeys: diff.assetKeys,
       warnings: snapshot.warnings || [],
-    })
-    if (!result?.revision) return finishPush(snapshot, result)
+    }))
+    if (!result?.revision) return finishPush(snapshot, result, drops)
     revision = result.revision
   }
-  return finishPush(snapshot, result)
+  return finishPush(snapshot, result, drops)
+}
+
+const RETRY_REASONS = new Set(['source_pending'])
+export const RESEND_ROUNDS = 3
+
+/**
+ * Studio 本地缺的图（刷新、换浏览器后 Proxy 已经删了本体）和暂时没放下的图（source_pending）再发一遍。
+ * 代理放不下时会等 Studio 取走前面的图，所以通常一轮就够。
+ */
+async function resendMissing(snapshot, request, result) {
+  if (!result?.revision) return result
+  const byKey = new Map((Array.isArray(snapshot.assets) ? snapshot.assets : []).filter((item) => item?.key).map((item) => [item.key, item]))
+  const { fileKeys, assetKeys } = catalogOf(snapshot)
+  let current = result
+  let drops = Array.isArray(result.dropped) ? [...result.dropped] : []
+  for (let round = 0; round < RESEND_ROUNDS; round += 1) {
+    const retry = new Set(droppedAssetKeys(drops, RETRY_REASONS))
+    const keys = [...new Set([...(current.needAssets || []), ...retry])].filter((key) => byKey.has(key))
+    if (!keys.length) break
+    drops = drops.filter((item) => !retry.has(droppedAssetKeys([item])[0]))
+    for (const batch of splitAssetBatches(keys.map((key) => byKey.get(key)))) {
+      const next = await request('/preview/source/patch', {
+        needsAware: true,
+        baseRevision: current.revision,
+        files: {},
+        assets: batch,
+        fileKeys,
+        assetKeys,
+        warnings: snapshot.warnings || [],
+      })
+      collectDrops(drops, next)
+      if (!next?.revision) return finishPush(snapshot, { ...next, dropped: drops })
+      current = next
+    }
+  }
+  return finishPush(snapshot, { ...current, dropped: drops })
+}
+
+async function checkNeeds(snapshot, request, result) {
+  if (!result?.revision) return result
+  // 旧代理没有这个接口：当作不缺图。
+  const needs = await request('/preview/source/needs', {}).catch(() => null)
+  if (!needs?.needAssets?.length || needs.revision !== result.revision) return result
+  return resendMissing(snapshot, request, { ...result, needAssets: needs.needAssets })
 }
 
 export async function pushProjectSnapshot(snapshot, request, { previous, overwriteProjectId = '' } = {}) {
   // 用户点名覆盖已有项目：整份推一次，Studio 据此清掉目标项目里本地没有的文件和图。
-  if (overwriteProjectId) return pushReplace(snapshot, request, { overwriteProjectId })
+  if (overwriteProjectId) return resendMissing(snapshot, request, await pushReplace(snapshot, request, { overwriteProjectId }))
   if (previous?.serverRevision && previous.revision === snapshot.revision) {
-    return finishPush(snapshot, {
+    // 本地没变也问一句：Studio 刷新后缺的图要补发。
+    return checkNeeds(snapshot, request, finishPush(snapshot, {
       status: 'unchanged',
       revision: previous.serverRevision,
-    })
+    }))
   }
-  if (!previous?.serverRevision) return pushReplace(snapshot, request)
+  if (!previous?.serverRevision) return resendMissing(snapshot, request, await pushReplace(snapshot, request))
   try {
-    return await pushPatch(snapshot, previous, request)
+    return await resendMissing(snapshot, request, await pushPatch(snapshot, previous, request))
   } catch (error) {
     if (!isRevisionConflict(error)) throw error
-    return pushReplace(snapshot, request)
+    return resendMissing(snapshot, request, await pushReplace(snapshot, request))
   }
 }
 

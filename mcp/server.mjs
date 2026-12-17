@@ -261,7 +261,7 @@ async function syncProjectSourceScoped(projectDir, { overwriteProjectId = '' } =
     const previous = lastPushed.get(snapshot.projectDir)
     const result = await pushProjectSnapshot(snapshot, (path, body) => bridgeRequest(path, body), { previous, overwriteProjectId })
     if (result?.revision) {
-      lastPushed.set(snapshot.projectDir, snapshotPushState(snapshot, result.revision))
+      lastPushed.set(snapshot.projectDir, snapshotPushState(snapshot, result.revision, { dropped: result.dropped }))
       const watcher = sourceWatchers.get(snapshot.projectDir)
       if (watcher) watcher.lastRevision = snapshot.revision
     }

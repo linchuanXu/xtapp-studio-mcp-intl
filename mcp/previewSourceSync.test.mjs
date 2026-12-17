@@ -111,8 +111,8 @@ test('pushProjectSnapshot 先覆盖再按 revision 合并，不把 80 当成工�
   assert.deepEqual(result.warnings, ['note'])
 })
 
-test('revision 未变则跳过 HTTP', async () => {
-  let called = 0
+test('revision 未变时不重推，只问一句 Studio 缺不缺图', async () => {
+  const calls = []
   const snapshot = {
     revision: 'abc',
     files: { 'index.lua': 'ok' },
@@ -122,15 +122,52 @@ test('revision 未变则跳过 HTTP', async () => {
     assetCount: 0,
     warnings: [],
   }
-  const result = await pushProjectSnapshot(snapshot, async () => {
-    called += 1
-    return { status: 'queued', revision: 'should-not' }
+  const result = await pushProjectSnapshot(snapshot, async (path) => {
+    calls.push(path)
+    return { status: 'ok', revision: 'on-server', needAssets: [] }
   }, {
     previous: { revision: 'abc', serverRevision: 'on-server', files: snapshot.files, assetHashes: {} },
   })
-  assert.equal(called, 0)
+  assert.deepEqual(calls, ['/preview/source/needs'])
   assert.equal(result.status, 'unchanged')
   assert.equal(result.revision, 'on-server')
+})
+
+test('Studio 刷新后缺的图，没改动也补发', async () => {
+  const calls = []
+  const a = { key: 'a', path: 'assets/a.webp', sha256: 'sa', bytes: 3, base64: 'QUFB' }
+  const b = { key: 'b', path: 'assets/b.webp', sha256: 'sb', bytes: 3, base64: 'QkJC' }
+  const snapshot = { revision: 'abc', files: { 'index.lua': 'ok' }, assets: [a, b], projectDir: '/tmp/needs', warnings: [] }
+  const result = await pushProjectSnapshot(snapshot, async (path, body) => {
+    calls.push([path, body.assets?.map((item) => item.key), body.needsAware])
+    if (path === '/preview/source/needs') return { revision: 'r1', needAssets: ['b'] }
+    return { status: 'queued', revision: 'r2', needAssets: [] }
+  }, {
+    previous: { revision: 'abc', serverRevision: 'r1', files: snapshot.files, assetHashes: { a: 'sa', b: 'sb' } },
+  })
+  assert.deepEqual(calls, [['/preview/source/needs', undefined, undefined], ['/preview/source/patch', ['b'], true]])
+  assert.equal(result.revision, 'r2')
+})
+
+test('暂时没放下的图再发一次，退回原因汇总所有批次', async () => {
+  const assets = ['a', 'b', 'c'].map((key) => ({ key, path: `assets/${key}.webp`, sha256: `s${key}`, bytes: 3 * 1024 * 1024, base64: 'QQ==' }))
+  const snapshot = { revision: 'new', files: { 'index.lua': 'ok' }, assets, projectDir: '/tmp/pending', warnings: [] }
+  let pendingOnce = true
+  const sent = []
+  const result = await pushProjectSnapshot(snapshot, async (path, body) => {
+    sent.push(body.assets.map((item) => item.key).join(','))
+    if (body.assets.some((item) => item.key === 'b') && pendingOnce) {
+      pendingOnce = false
+      return { revision: `r${sent.length}`, dropped: [{ path: 'assets/b.webp', reason: 'source_pending' }] }
+    }
+    if (body.assets.some((item) => item.key === 'c')) return { revision: `r${sent.length}`, dropped: [{ path: 'assets/c.webp', reason: 'source_budget' }] }
+    return { revision: `r${sent.length}`, dropped: [] }
+  })
+  assert.deepEqual(sent, ['a', 'b', 'c', 'b'])
+  assert.deepEqual(result.dropped, [{ path: 'assets/c.webp', reason: 'source_budget' }])
+  const state = snapshotPushState(snapshot, result.revision, { dropped: result.dropped })
+  assert.deepEqual(Object.keys(state.assetHashes), ['a', 'b'])
+  assert.equal(state.revision, '')
 })
 
 test('有上次成功快照时只 PATCH 变更', async () => {
