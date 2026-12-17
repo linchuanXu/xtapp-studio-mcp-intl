@@ -37485,7 +37485,7 @@ var StdioServerTransport = class {
 };
 
 // mcp/previewReady.mjs
-var PLUGIN_VERSION = "0.1.28";
+var PLUGIN_VERSION = "0.1.29";
 var PREVIEW_RUN_WAIT_MS = 3e4;
 var PREVIEW_QUICK_WAIT_MS = 1e4;
 function pluginClientName(clientInfo) {
@@ -37929,9 +37929,17 @@ function classifyPreviewBridgeError(error62, origin = "") {
   }
   throw error62;
 }
+var DROP_HINTS = {
+  source_budget: (item) => `source_budget: the preview keeps at most ${Math.round((Number(item.limitBytes) || 64 * 1024 * 1024) / (1024 * 1024))} MB of source and images, so the last files synced did not fit. Shrink images to their on-screen size, save them as 1-bit PNG, or delete unused ones, then sync again. Retrying unchanged will drop them again.`,
+  too_large: () => "too_large: one file is over the limit (images 2 MB, source 256 KB); shrink it.",
+  too_many: () => "too_many: too many files in one sync or one preview; delete unused ones."
+};
 function formatDroppedAssets(dropped = []) {
   if (!Array.isArray(dropped) || !dropped.length) return "";
-  return `Not accepted: ${dropped.map((item) => `${item.path || item.key || "unknown"} (${item.reason || "unknown"})`).join("; ")}`;
+  const list = `Not accepted: ${dropped.map((item) => `${item.path || item.key || "unknown"} (${item.reason || "unknown"})`).join("; ")}`;
+  const seen = /* @__PURE__ */ new Map();
+  for (const item of dropped) if (DROP_HINTS[item?.reason] && !seen.has(item.reason)) seen.set(item.reason, DROP_HINTS[item.reason](item));
+  return [list, ...seen.values()].join("\n");
 }
 function describeSourceSync(result = {}) {
   const dropped = formatDroppedAssets(result.dropped);

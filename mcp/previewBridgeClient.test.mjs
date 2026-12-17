@@ -48,6 +48,12 @@ test('dropped assets always appear in the sync text', () => {
   }), /Not accepted: notes\/readme.txt \(path_rejected\)/)
 })
 
+test('files over the preview budget say once to shrink images instead of retrying', () => {
+  const text = formatDroppedAssets([176, 175].map((n) => ({ path: `assets/s2a${n}.webp`, reason: 'source_budget', limitBytes: 64 * 1024 * 1024 })))
+  assert.match(text, /^Not accepted: assets\/s2a176.webp \(source_budget\); assets\/s2a175.webp \(source_budget\)\n/)
+  assert.equal(text.match(/at most 64 MB/g).length, 1)
+})
+
 test('failed commands include envelope and outcome errors', () => {
   assert.equal(isFailedCommand({ ok: false }), true)
   assert.equal(isFailedCommand({ status: 'error' }), true)
